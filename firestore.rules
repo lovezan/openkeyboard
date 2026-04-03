@@ -1,0 +1,61 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ─── USER PROFILES ───────────────────────────────────────────────────────
+    // Each user can only read/write their own profile
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // ─── PERSONAS ────────────────────────────────────────────────────────────
+    // Users can only access their own personas
+    match /users/{userId}/personas/{personaId} {
+      allow read, write, delete: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // ─── RELATIONSHIP PROFILES ────────────────────────────────────────────────
+    // Users can only access their own relationship profiles
+    match /users/{userId}/relationships/{relationshipId} {
+      allow read, write, delete: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // ─── REWRITE HISTORY ─────────────────────────────────────────────────────
+    // Users can read/write their own rewrite history
+    // Documents auto-expire — enforced in app logic (keep last 100)
+    match /users/{userId}/rewrites/{rewriteId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+      // Limit document size to prevent abuse
+      allow create: if request.auth.uid == userId
+        && request.resource.data.keys().hasAll(['originalText', 'rewrittenText', 'tone', 'timestamp'])
+        && request.resource.data.originalText.size() <= 2000
+        && request.resource.data.rewrittenText.size() <= 4000;
+    }
+
+    // ─── USAGE STATS ─────────────────────────────────────────────────────────
+    // Users can only read/update their own usage counters
+    match /users/{userId}/usage/{docId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      // Only allow incrementing totalRewrites — prevent arbitrary writes
+      allow update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalRewrites', 'dailyRewrites', 'lastResetDate']);
+      allow create: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // ─── ANONYMOUS ANALYTICS (optional, aggregated only) ─────────────────────
+    // Write-only for authenticated users — we collect tone usage stats
+    // No personal data, no message content
+    match /analytics/toneUsage/events/{eventId} {
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['tone', 'timestamp', 'country'])
+        && !request.resource.data.keys().hasAny(['userId', 'text', 'content']);
+      allow read: if false; // Only readable by backend/admin
+    }
+
+    // ─── DENY EVERYTHING ELSE ────────────────────────────────────────────────
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
